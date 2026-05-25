@@ -34,8 +34,8 @@ Workspace-internal in the OCCA monorepo:
 // package.json
 {
   "dependencies": {
-    "@occa/adapter-hermes": "workspace:*"
-  }
+    "@occa/adapter-hermes": "workspace:*",
+  },
 }
 ```
 
@@ -74,13 +74,14 @@ if (result.ok) console.log(result.reply);
 
 ```ts
 interface HermesAdapterConfig {
-  sshHost: string;        // hostname or IP of the Hermes VPS
-  sshUser: string;        // SSH user (typically "ubuntu")
-  sshKeyPath: string;     // absolute path to SSH private key on the OCCA host
-  hermesPath?: string;    // path to hermes binary on the VPS (default: ~/.local/bin/hermes)
-  model?: string;         // LLM model id (default: read from VPS-side config.yaml)
-  provider?: string;      // Hermes inference provider (default: "nous")
-  mcpServers?: Array<{    // optional per-session MCP server bindings
+  sshHost: string; // hostname or IP of the Hermes VPS
+  sshUser: string; // SSH user (typically "ubuntu")
+  sshKeyPath: string; // absolute path to SSH private key on the OCCA host
+  hermesPath?: string; // path to hermes binary on the VPS (default: ~/.local/bin/hermes)
+  model?: string; // LLM model id (default: read from VPS-side config.yaml)
+  provider?: string; // Hermes inference provider (default: "nous")
+  mcpServers?: Array<{
+    // optional per-session MCP server bindings
     type: "http";
     name: string;
     url: string;
@@ -91,16 +92,16 @@ interface HermesAdapterConfig {
 
 ## AgentAdapter methods
 
-| Method | Status | Notes |
-|---|---|---|
-| `probeConnection` | implemented | `ssh hermes --version` round-trip. Returns latency + version info. |
-| `prepareCredentials` | minimal | Returns empty patch. Per-agent key minting via Nous Portal lands in a later phase. |
-| `provision` | minimal | Returns the requested externalAgentId verbatim. Per-agent HERMES_HOME isolation is a later phase. |
-| `deprovision` | no-op | Phase-0: a single shared VPS profile. |
-| `seedWorkspace` | implemented | Writes files under `~/.hermes` via SSH stdin to `bash` (mkdir + cat-from-heredoc). Byte-perfect (sha256 round-trip verified). Supports any subpath: `skills/`, `plugins/`, etc. |
-| `sendPrompt` | implemented | One ACP session per call. Spawns `ssh ... hermes acp`, drives via `@agentclientprotocol/sdk` `ClientSideConnection`. Streams `agent_message_chunk` content into a reply buffer. |
-| `executeTrace` | minimal | Same one-shot ACP turn as sendPrompt, returns the `AdapterTraceResult` shape. Wake text is rendered by the dispatcher and passed via `sessionParams.wakeText`. Action-block parsing (`[[OCCA:DELEGATE]]` etc.), continuations, and AbortSignal-to-SSH wiring are scoped to a later phase. |
-| `resetSession` | no-op | Phase-0 sessions live inside a single Hermes process. |
+| Method               | Status      | Notes                                                                                                                                                                                                                                                                                     |
+| -------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `probeConnection`    | implemented | `ssh hermes --version` round-trip. Returns latency + version info.                                                                                                                                                                                                                        |
+| `prepareCredentials` | minimal     | Returns empty patch. Per-agent key minting via Nous Portal lands in a later phase.                                                                                                                                                                                                        |
+| `provision`          | minimal     | Returns the requested externalAgentId verbatim. Per-agent HERMES_HOME isolation is a later phase.                                                                                                                                                                                         |
+| `deprovision`        | no-op       | Phase-0: a single shared VPS profile.                                                                                                                                                                                                                                                     |
+| `seedWorkspace`      | implemented | Writes files under `~/.hermes` via SSH stdin to `bash` (mkdir + cat-from-heredoc). Byte-perfect (sha256 round-trip verified). Supports any subpath: `skills/`, `plugins/`, etc.                                                                                                           |
+| `sendPrompt`         | implemented | One ACP session per call. Spawns `ssh ... hermes acp`, drives via `@agentclientprotocol/sdk` `ClientSideConnection`. Streams `agent_message_chunk` content into a reply buffer.                                                                                                           |
+| `executeTrace`       | minimal     | Same one-shot ACP turn as sendPrompt, returns the `AdapterTraceResult` shape. Wake text is rendered by the dispatcher and passed via `sessionParams.wakeText`. Action-block parsing (`[[OCCA:DELEGATE]]` etc.), continuations, and AbortSignal-to-SSH wiring are scoped to a later phase. |
+| `resetSession`       | no-op       | Phase-0 sessions live inside a single Hermes process.                                                                                                                                                                                                                                     |
 
 ## Memory neutralization
 
@@ -128,6 +129,7 @@ Pass the OCCA MCP URL to the adapter and Hermes calls back into OCCA the moment 
 ## VPS requirements
 
 Tested against:
+
 - Ubuntu 24.04 LTS on AWS EC2 `c7i-flex.large` in `ap-southeast-1`
 - Hermes Agent v0.14.0
 - ACP protocol v1
@@ -141,21 +143,6 @@ curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scri
 ```
 
 Then either `hermes auth add nous --type oauth --no-browser --manual-paste` for the free Nous Portal tier, or supply your own provider key in `~/.hermes/.env`.
-
-## Status
-
-Phase 0 through Phase 4 shipped:
-
-- Phase 0 — scaffold + ACP hello world
-- Phase 1a — consume external MCP server
-- Phase 1b — OCCA-as-MCP-server scaffold
-- Phase 1c — wire MCP server to OCCA repositories (`occa_list_tasks` proven against live DB)
-- Phase 2 — `seedWorkspace` with byte-perfect file transport
-- Phase 3 — no-op memory provider plugin
-- Phase 4 — `executeTrace` worker path (minimal)
-- Phase 5 — registered in `@occa/server` and `@occa/worker` adapter registries
-
-Pending: UI option in the Runtime Profile creation flow; action-block parsing, continuations, usage reporting, and AbortSignal-to-SSH wiring in Phase 4b.
 
 ## License
 
