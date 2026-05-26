@@ -1,81 +1,85 @@
-// probeConnection: cheap liveness check that the SSH path works and the
-// hermes binary on the remote responds. We do NOT spin up the ACP server
-// here — that's heavier and only worth doing for actual prompts.
+// probeConnection: cheap liveness check that the Hermes HTTP gateway is
+// reachable and the bearer token is accepted. Calls GET /v1/capabilities
+// (cheaper than /v1/chat/completions, and the response gives us the
+// feature flags we'd want to surface in the UI later).
 
-import { spawn } from "node:child_process";
 import type { ProbeResult } from "@occa/runtime-core";
 import type { HermesAdapterConfig } from "./types";
 
-const DEFAULT_HERMES_PATH = "/home/ubuntu/.local/bin/hermes";
+const PROBE_TIMEOUT_MS = 10_000;
+
+interface CapabilitiesResponse {
+  object?: string;
+  platform?: string;
+  model?: string;
+  features?: Record<string, unknown>;
+  auth?: { type?: string; required?: boolean };
+}
 
 export async function probeHermes(config: HermesAdapterConfig): Promise<ProbeResult> {
   const start = Date.now();
-  const hermesBin = config.hermesPath ?? DEFAULT_HERMES_PATH;
+  const url = `${config.gatewayUrl.replace(/\/$/, "")}/v1/capabilities`;
 
-  return new Promise<ProbeResult>((resolve) => {
-    const proc = spawn(
-      "ssh",
-      [
-        "-i",
-        config.sshKeyPath,
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-        "-o",
-        "ConnectTimeout=10",
-        `${config.sshUser}@${config.sshHost}`,
-        "--",
-        hermesBin,
-        "--version",
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
 
-    let stdout = "";
-    let stderr = "";
-    proc.stdout?.on("data", (b) => {
-      stdout += b.toString();
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        Accept: "application/json",
+      },
+      signal: controller.signal,
     });
-    proc.stderr?.on("data", (b) => {
-      stderr += b.toString();
-    });
+    clearTimeout(timer);
+    const latencyMs = Date.now() - start;
 
-    const timer = setTimeout(() => {
-      proc.kill("SIGKILL");
-      resolve({
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, latencyMs, error: "unauthorized" };
+    }
+    if (!res.ok) {
+      return {
         ok: false,
-        latencyMs: Date.now() - start,
-        error: "probe_timeout",
-      });
-    }, 15_000);
+        latencyMs,
+        error: "probe_failed",
+        info: { exitCode: res.status, stderr: await safeText(res) },
+      };
+    }
 
-    proc.on("close", (code) => {
-      clearTimeout(timer);
-      const latencyMs = Date.now() - start;
-      if (code === 0) {
-        const versionLine = stdout.split("\n").find((l) => l.startsWith("Hermes Agent"));
-        resolve({
-          ok: true,
-          latencyMs,
-          info: { version: versionLine ?? stdout.trim() },
-        });
-      } else {
-        resolve({
-          ok: false,
-          latencyMs,
-          error: "probe_failed",
-          info: { exitCode: code, stderr: stderr.trim().slice(0, 500) },
-        });
-      }
-    });
-
-    proc.on("error", (err) => {
-      clearTimeout(timer);
-      resolve({
+    const body = (await res.json()) as CapabilitiesResponse;
+    if (body?.object !== "hermes.api_server.capabilities") {
+      return {
         ok: false,
-        latencyMs: Date.now() - start,
-        error: "ssh_spawn_failed",
-        info: { message: err.message },
-      });
-    });
-  });
+        latencyMs,
+        error: "invalid_response",
+        info: { message: "unexpected capabilities payload" },
+      };
+    }
+
+    return {
+      ok: true,
+      latencyMs,
+      info: { version: body.platform ?? "hermes-agent" },
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    const latencyMs = Date.now() - start;
+    const message = err instanceof Error ? err.message : String(err);
+    const aborted = err instanceof Error && err.name === "AbortError";
+    return {
+      ok: false,
+      latencyMs,
+      error: aborted ? "probe_timeout" : "unreachable",
+      info: { message },
+    };
+  }
+}
+
+async function safeText(res: Response): Promise<string> {
+  try {
+    return (await res.text()).slice(0, 500);
+  } catch {
+    return "";
+  }
 }

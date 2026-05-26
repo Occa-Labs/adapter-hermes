@@ -1,5 +1,0 @@
-name: occa-memory
-version: 0.1.0
-description: "No-op memory provider. OCCA owns context / memory canonically; Hermes' built-in SQLite memory is bypassed when an OCCA agent uses this runtime."
-requires_env: []
-hooks: []
